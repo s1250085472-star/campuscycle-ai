@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: campuscycle-ai
+    runtime: python
+    plan: free
+    buildCommand: python --version
+    startCommand: python campuscycle_mvp.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: CAMPUSCYCLE_HOST
+        value: 0.0.0.0
+      - key: DEEPSEEK_MODEL
+        value: deepseek-chat
+      - key: CAMPUSCYCLE_DAILY_LIMIT
+        value: "200"
+      - key: DEEPSEEK_API_KEY
+        sync: false
