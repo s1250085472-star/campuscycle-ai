@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CampusCycle AI — 校园多租户 AI 二手流转平台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+<div class="app-shell">
+  <!-- ==================== Sidebar ==================== -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand-header">
+      <div class="brand-logo">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+          <path d="M3 3v5h5"/>
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+          <path d="M16 16h5v5"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">CampusCycle <span class="version-pill">AI 2.0</span></div>
+        <div class="brand-sub">高校多租户二手流转平台</div>
+      </div>
+    </div>
+
+    <!-- Active School Tenant Selector -->
+    <div class="tenant-box">
+      <div class="tenant-box-label">
+        <span>当前高校租户</span>
+        <button class="btn-link-sm" onclick="openAddSchoolModal()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+          新增学校
+        </button>
+      </div>
+      <select class="tenant-select" id="globalTenantSelect" onchange="onSwitchTenant(this.value)"></select>
+      <div class="tenant-meta-row">
+        <span class="meta-chip" id="sidebarDomain">@xinghe.edu.cn</span>
+        <span class="meta-chip power tabular" id="sidebarPower">⚡ 300W 限电</span>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <nav class="nav-menu">
+      <div class="nav-section-title">核心工作台</div>
+      <button class="nav-item active" data-view="publish" onclick="switchView('publish')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.7L12 16.5 7.1 20l1.9-5.7-5-3.6 6.1-1.9z"/></svg>
+        <span>AI 估价与智能发布</span>
+      </button>
+      <button class="nav-item" data-view="marketplace" onclick="switchView('marketplace')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        <span>本校闲置集市</span>
+        <span class="nav-badge tabular" id="navListingCount">0</span>
+      </button>
+      <button class="nav-item" data-view="rag" onclick="switchView('rag')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>校友级 RAG 校规导购</span>
+      </button>
+
+      <div class="nav-section-title" style="margin-top:8px;">多租户与评测</div>
+      <button class="nav-item" data-view="schools" onclick="switchView('schools')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+        <span>高校与校规知识库</span>
+        <span class="nav-badge tabular" id="navSchoolCount">2</span>
+      </button>
+      <button class="nav-item" data-view="analytics" onclick="switchView('analytics')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span>实测效能监控面板</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <span id="sidebarRuleSummary">本校已载入 5 条校规</span>
+      <span class="badge badge-neutral">多租户隔离</span>
+    </div>
+  </aside>
+
+  <!-- ==================== Main Content ==================== -->
+  <div class="main-area">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="mobile-menu-btn" onclick="toggleSidebar()" title="展开菜单">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div>
+          <div class="page-heading" id="topbarTitle">AI 精细估价与智能发布</div>
+          <div class="page-desc" id="topbarDesc">10大细分品类差异化折旧曲线 × DeepSeek 市场行情校准 × 校规风控审核</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button class="status-pill" onclick="openApiModal()" title="配置模型 API 密钥">
+          <span class="status-dot" id="apiStatusDot"></span>
+          <span id="apiStatusText">检测 API 状态...</span>
+        </button>
+        <button class="icon-btn" onclick="toggleTheme()" id="themeBtn" title="切换深浅色主题">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- ==================== VIEW 1: AI 估价与智能发布 ==================== -->
+      <section class="view-panel active" id="view-publish">
+        <div class="preset-strip">
+          <span style="font-weight:600;color:var(--text);">快速测试不同品类价差：</span>
+          <button class="preset-pill" onclick="applyPublishPreset('macbook')">💻 MacBook Air M2（¥8999）</button>
+          <button class="preset-pill" onclick="applyPublishPreset('switch')">🎮 Switch 塞尔达卡带（¥349）</button>
+          <button class="preset-pill" onclick="applyPublishPreset('book')">📚 考研真题含笔记（¥78）</button>
+          <button class="preset-pill" onclick="applyPublishPreset('cable')">🔌 Type-C 数据线（¥18）</button>
+          <button class="preset-pill" onclick="applyPublishPreset('hairdryer')">⚠️ 450W 电吹风（测限电风控）</button>
+        </div>
+
+        <div class="split-layout">
+          <!-- Left Form -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">商品信息录入</div>
+                <div class="card-sub">填写真实品牌、原价、使用时长与状态标签，AI 按细分品类独立建模估价</div>
+              </div>
+              <span class="badge badge-primary" id="pubSchoolBadge">星河理工大学</span>
+            </div>
+
+            <div class="field">
+              <label>
+                <span>物品名称 / 具体品牌与型号</span>
+                <span class="field-hint">包含品牌型号估价更准</span>
+              </label>
+              <input class="input" id="pubName" type="text" value="MacBook Air M2 16G+512G 午夜色" placeholder="如：iPad Air 5 64G / 捷安特 ATX 720 / 考研数学一真题" />
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label><span>细分商品品类（10大差异化折旧模型）</span></label>
+                <select class="select" id="pubCategory" onchange="onCategoryHintChange()"></select>
+              </div>
+              <div class="field">
+                <label>
+                  <span>购入原价 / 发售价（元）</span>
+                  <span class="field-hint">留空由 AI 估算新品价</span>
+                </label>
+                <input class="input tabular" id="pubOrigPrice" type="number" min="0" step="1" value="8999" placeholder="例如 8999（可留空）" />
+              </div>
+            </div>
+
+            <div id="categoryHintBox" style="font-size:12px;color:var(--text-muted);margin:-6px 0 14px;padding:7px 10px;background:var(--bg-subtle);border-radius:8px;"></div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label><span>商品成色</span></label>
+                <select class="select" id="pubCondition"></select>
+              </div>
+              <div class="field">
+                <label><span>已使用时长</span></label>
+                <select class="select" id="pubDuration"></select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>
+                <span>保值加分 / 折价扣分标签（多选）</span>
+                <span class="field-hint">动态影响二手估值</span>
+              </label>
+              <div class="chip-group" id="pubTagChips"></div>
+            </div>
+
+            <div class="field">
+              <label><span>补充细节 / 功率或交接备注（自动风控与隐私脱敏）</span></label>
+              <textarea class="textarea" id="pubNotes" placeholder="描述电池循环、配件、功率或交接地点...">电池健康度96%，循环42次，仅用于写论文和日常看剧，支持图书馆当面验机。</textarea>
+            </div>
+
+            <div class="field">
+              <label><span>上传实物照片（选填，上架集市时直接展示）</span></label>
+              <label class="dropzone" for="pubFileInput">
+                <img id="pubImgPreview" alt="预览" />
+                <div>
+                  <div style="font-weight:600;color:var(--text);font-size:13px;" id="pubImgTitle">点击选择商品图片</div>
+                  <div style="font-size:12px;color:var(--text-muted);">支持 JPG / PNG / WebP，本地预览与集市展示</div>
+                </div>
+                <input id="pubFileInput" type="file" accept="image/*" style="display:none;" onchange="handleImageUpload(event)" />
+              </label>
+            </div>
+
+            <button class="btn btn-primary" style="width:100%;padding:11px 16px;" id="btnRunPublish" onclick="runSmartPublish()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.7L12 16.5 7.1 20l1.9-5.7-5-3.6 6.1-1.9z"/></svg>
+              <span>AI 智能精准估价 + 生成校园文案 + 合规审核</span>
+            </button>
+          </div>
+
+          <!-- Right Result Panel -->
+          <div class="card" id="publishResultCard">
+            <div class="card-header">
+              <div>
+                <div class="card-title">AI 估价报告与发布预览</div>
+                <div class="card-sub">透明展示各因子定价拆解，确认后可直接上架到本校集市</div>
+              </div>
+              <span class="badge badge-neutral" id="pubPricingSourceBadge">待评估</span>
+            </div>
+
+            <div id="publishEmptyState" class="empty-state">
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="opacity:.45;margin-bottom:10px;"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg>
+              <div style="font-weight:600;color:var(--text);margin-bottom:4px;">点击左侧“AI 智能精准估价”开始评估</div>
+              <div style="font-size:12.5px;">支持对比 ¥8999 笔记本电脑 与 ¥18 数据线等跨度极大商品的真实保值率差异</div>
+            </div>
+
+            <div id="publishResultBody" style="display:none;">
+              <!-- Risk Audit -->
+              <div id="pubAuditBanner" class="audit-banner ok"></div>
+
+              <!-- Price Tiers Hero -->
+              <div class="valuation-hero">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                  <div>
+                    <span style="font-size:12px;color:var(--text-muted);">参考新品价：</span>
+                    <strong class="tabular" id="resMsrp">¥0</strong>
+                  </div>
+                  <span class="badge badge-primary tabular" id="resRetention">综合保值率 0%</span>
+                </div>
+
+                <div class="price-tiers">
+                  <div class="tier-box" onclick="selectListingPrice('fast')" id="tierFast">
+                    <div class="tier-label">极速出 · 高成交</div>
+                    <div class="tier-price tabular" id="resFastPrice">¥0</div>
+                    <div class="tier-sub">24h 内快速出手</div>
+                  </div>
+                  <div class="tier-box recommended" onclick="selectListingPrice('rec')" id="tierRec">
+                    <div class="tier-label">AI 精准推荐价</div>
+                    <div class="tier-price tabular" id="resRecPrice">¥0</div>
+                    <div class="tier-sub">性价比最优平衡</div>
+                  </div>
+                  <div class="tier-box" onclick="selectListingPrice('pat')" id="tierPat">
+                    <div class="tier-label">佛系挂 · 保残值</div>
+                    <div class="tier-price tabular" id="resPatPrice">¥0</div>
+                    <div class="tier-sub">预留合理砍价空间</div>
+                  </div>
+                </div>
+
+                <div id="resRationale" style="margin-top:12px;font-size:12.5px;color:var(--text-secondary);line-height:1.6;"></div>
+                <div id="resBargainTip" style="margin-top:6px;font-size:12px;color:var(--primary);font-weight:500;"></div>
+              </div>
+
+              <!-- Pricing Factors Breakdown -->
+              <div style="margin-bottom:16px;">
+                <div style="font-size:12.5px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">估价因子透明拆解</div>
+                <div class="breakdown-list" id="resBreakdown"></div>
+              </div>
+
+              <!-- Editable Generated Copy -->
+              <div class="field">
+                <label>
+                  <span>AI 生成本校风格文案（可微调后上架）</span>
+                  <span class="field-hint tabular" id="resLlmMeta"></span>
+                </label>
+                <textarea class="textarea" id="resCopyText" style="min-height:92px;"></textarea>
+              </div>
+
+              <!-- Publish to Marketplace CTA -->
+              <div style="display:flex;align-items:center;gap:10px;padding-top:10px;border-top:1px solid var(--border);">
+                <div style="flex:0 0 130px;">
+                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">最终上架售价（元）</label>
+                  <input class="input tabular" id="finalListingPrice" type="number" min="1" />
+                </div>
+                <button class="btn btn-emerald" style="flex:1;margin-top:16px;" onclick="publishToMarketplace()">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                  <span>确认上架到本校集市</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: 本校闲置集市 ==================== -->
+      <section class="view-panel" id="view-marketplace">
+        <div class="market-toolbar">
+          <div class="search-wrap">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input class="input" id="marketSearch" type="text" placeholder="搜索本校在售闲置商品..." oninput="renderMarketplace()" />
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="badge badge-primary" id="marketTenantBadge">当前仅展示本校认证圈商品</span>
+            <button class="btn btn-primary btn-sm" onclick="switchView('publish')">+ 发布闲置</button>
+          </div>
+        </div>
+
+        <div class="cat-filter-bar" id="marketCatBar"></div>
+        <div class="listing-grid" id="marketGrid"></div>
+      </section>
+
+      <!-- ==================== VIEW 3: 校友级 RAG 校规导购 ==================== -->
+      <section class="view-panel" id="view-rag">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">校友级 RAG 校规合规导购实验室</div>
+              <div class="card-sub">严格检索当前所选高校的专属知识库条款，支持一键「裸模型 vs 本校 RAG」同屏防幻觉对照</div>
+            </div>
+            <span class="badge badge-ok" id="ragTenantBadge">知识库隔离已开启</span>
+          </div>
+
+          <div class="preset-strip" style="margin-bottom:14px;">
+            <span style="font-weight:600;color:var(--text);">典型校规测试题：</span>
+            <button class="preset-pill" onclick="setRagQuestion('这个 450W 的二手电吹风能带回咱们宿舍用吗？')">💨 450W 电吹风（跨校差异）</button>
+            <button class="preset-pill" onclick="setRagQuestion('学长出个 250W 迷你电煮锅，功率没超限电能用吧？')">🍲 250W 电煮锅（发热违禁）</button>
+            <button class="preset-pill" onclick="setRagQuestion('这款 15W 带 3C 认证的护眼台灯符合宿舍规定吗？')">💡 15W 护眼台灯（合规）</button>
+            <button class="preset-pill" onclick="setRagQuestion('卖家发了个闲鱼外链让我先转 50 元定金，靠谱吗？')">🚨 站外链接定金（防诈骗）</button>
+            <button class="preset-pill" onclick="setRagQuestion('请问本校图书馆三楼自习室晚上几点关门？')">❓ 图书馆关门时间（超纲拒答）</button>
+          </div>
+
+          <div class="field">
+            <label><span>买家咨询问题</span></label>
+            <textarea class="textarea" id="ragQuestion" placeholder="输入想确认是否符合本校宿舍/交易规定的问题...">这个 450W 的二手电吹风能带回咱们宿舍用吗？</textarea>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text-secondary);">
+              <input type="checkbox" id="ragEnableCheck" checked style="width:16px;height:16px;accent-color:var(--primary);" />
+              <span>单模式时开启本校 RAG 校规检索</span>
+            </label>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-outline" id="btnRagSingle" onclick="runRagSingle()">单模式提问</button>
+              <button class="btn btn-primary" id="btnRagCompare" onclick="runRagCompare()">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1"/><rect x="14" y="3" width="7" height="18" rx="1"/></svg>
+                <span>一键双栏对比（无 RAG vs 有 RAG）</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="ragResultArea" style="margin-top:18px;"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 4: 高校与校规知识库管理 ==================== -->
+      <section class="view-panel" id="view-schools">
+        <div class="school-grid">
+          <!-- Left School List -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">已入驻高校列表</div>
+                <div class="card-sub">每所高校拥有独立限电标准、风格与 RAG 条款库</div>
+              </div>
+            </div>
+            <button class="btn btn-primary" style="width:100%;margin-bottom:14px;" onclick="openAddSchoolModal()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+              <span>新增高校租户</span>
+            </button>
+            <div class="school-list" id="schoolAdminList"></div>
+          </div>
+
+          <!-- Right Selected School Config & RAG Rules -->
+          <div class="card" id="schoolDetailPanel">
+            <div class="card-header">
+              <div>
+                <div class="card-title" id="adminSchoolName">星河理工大学</div>
+                <div class="card-sub" id="adminSchoolMeta">管理本校多租户参数与 RAG 校规知识库（修改实时持久化并立即生效）</div>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-outline btn-sm" onclick="useAdminSchoolAsActive()">设为当前浏览学校</button>
+                <button class="btn btn-danger-ghost btn-sm" id="btnDeleteSchool" onclick="deleteSelectedSchool()">删除学校</button>
+              </div>
+            </div>
+
+            <!-- Edit School Parameters -->
+            <div class="form-grid-3">
+              <div class="field">
+                <label><span>学校名称</span></label>
+                <input class="input" id="editSchoolName" type="text" />
+              </div>
+              <div class="field">
+                <label><span>认证邮箱后缀</span></label>
+                <input class="input" id="editSchoolDomain" type="text" />
+              </div>
+              <div class="field">
+                <label><span>宿舍限电上限（W）</span></label>
+                <input class="input tabular" id="editSchoolPower" type="number" min="50" max="5000" />
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label><span>校内常见面交/跑腿地标</span></label>
+                <input class="input" id="editSchoolSpots" type="text" />
+              </div>
+              <div class="field">
+                <label><span>AI 校园文案人设提示词</span></label>
+                <input class="input" id="editSchoolStyle" type="text" />
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-bottom:20px;">
+              <button class="btn btn-primary btn-sm" onclick="saveSchoolSettings()">保存学校配置</button>
+            </div>
+
+            <!-- RAG Rules CRUD -->
+            <div style="border-top:1px solid var(--border);padding-top:18px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                <div>
+                  <div style="font-weight:700;font-size:14.5px;">本校 RAG 校规与防骗知识库条款</div>
+                  <div style="font-size:12px;color:var(--text-muted);">新增条款后，AI 导购与风控引擎立即检索引用</div>
+                </div>
+                <span class="badge badge-ok tabular" id="adminRuleCount">0 条条款</span>
+              </div>
+
+              <div id="adminRulesList"></div>
+
+              <div style="margin-top:14px;padding:14px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border);">
+                <div style="font-size:13px;font-weight:700;margin-bottom:10px;">+ 新增本校 RAG 校规条款</div>
+                <div class="field">
+                  <label><span>条款出处（如：《XX大学学生宿舍管理规定》第八条）</span></label>
+                  <input class="input" id="newRuleSource" type="text" placeholder="请输入规章名称与条号" />
+                </div>
+                <div class="field">
+                  <label><span>条款正文内容</span></label>
+                  <textarea class="textarea" id="newRuleText" style="min-height:66px;" placeholder="例如：本校宿舍限电 800W，允许使用无明火小型煮茶器，但严禁电动车电池入楼..."></textarea>
+                </div>
+                <button class="btn btn-emerald btn-sm" onclick="addRuleToSchool()">添加到本校知识库</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 5: 实测效能监控面板 ==================== -->
+      <section class="view-panel" id="view-analytics">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label"><span>累计 AI 调用次数</span><span class="badge badge-primary">实时</span></div>
+            <div class="kpi-val tabular" id="kpiCount">0</div>
+            <div class="kpi-sub">覆盖估价、文案与 RAG 导购</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>平均端到端响应耗时</span></div>
+            <div class="kpi-val tabular" id="kpiLatency">-- ms</div>
+            <div class="kpi-sub">秒级交互响应体验</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>平均单次推理成本</span></div>
+            <div class="kpi-val tabular" id="kpiCost">-- 元</div>
+            <div class="kpi-sub">DeepSeek 极低边际成本</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>相比人工发布提速</span></div>
+            <div class="kpi-val tabular" id="kpiSpeedup">-- x</div>
+            <div class="kpi-sub">人工基线：300s / 件</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:20px;">
+          <div class="card-header">
+            <div>
+              <div class="card-title">最近请求耗时分布（ms）</div>
+              <div class="card-sub">实时可视化每次 DeepSeek API / 演示推理的延迟波动</div>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="exportMetricsCsv()">导出 CSV 日志</button>
+          </div>
+          <div class="mini-bars" id="latencyBars">
+            <div class="empty-state" style="width:100%;padding:20px;">发起任意 AI 估价或导购请求后自动绘制耗时柱状图</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">AI 请求实测明细日志</div>
+              <div class="card-sub">可直接截图用于期末实验与效能评测报告</div>
+            </div>
+            <span class="badge badge-neutral tabular" id="kpiTokens">总计 0 Tokens</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>高校租户</th>
+                  <th>功能模块</th>
+                  <th>模式 / RAG</th>
+                  <th>响应耗时</th>
+                  <th>Tokens (入/出)</th>
+                  <th>估算成本（元）</th>
+                </tr>
+              </thead>
+              <tbody id="metricsBody">
+                <tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:26px;">暂无调用记录，请先体验 AI 估价或 RAG 导购功能</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- ==================== Modal: Add School ==================== -->
+<div class="modal-backdrop" id="addSchoolModal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <div class="card-title">新增高校租户（Multi-Tenant Onboarding）</div>
+        <div class="card-sub">创建独立校园圈，自动初始化专属限电风控与 RAG 知识库</div>
+      </div>
+      <button class="icon-btn" onclick="closeModal('addSchoolModal')">✕</button>
+    </div>
+
+    <div class="preset-strip" style="margin-bottom:14px;">
+      <span>一键填入示例高校：</span>
+      <button class="preset-pill" onclick="fillSchoolSample('tsinghua')">清华大学</button>
+      <button class="preset-pill" onclick="fillSchoolSample('fudan')">复旦大学</button>
+      <button class="preset-pill" onclick="fillSchoolSample('whu')">武汉大学</button>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="field">
+        <label><span>学校名称 *</span></label>
+        <input class="input" id="newSchoolName" type="text" placeholder="如：复旦大学" />
+      </div>
+      <div class="field">
+        <label><span>校园认证邮箱域名 *</span></label>
+        <input class="input" id="newSchoolDomain" type="text" placeholder="如：@fudan.edu.cn" />
+      </div>
+    </div>
+    <div class="form-grid-2">
+      <div class="field">
+        <label><span>宿舍单件电器限电（W）</span></label>
+        <input class="input tabular" id="newSchoolPower" type="number" value="800" />
+      </div>
+      <div class="field">
+        <label><span>校内交接热点地标</span></label>
+        <input class="input" id="newSchoolSpots" type="text" placeholder="如：光华楼前 / 南区快递站" />
+      </div>
+    </div>
+    <div class="field">
+      <label><span>本校专属 AI 文案人设（选填）</span></label>
+      <input class="input" id="newSchoolStyle" type="text" placeholder="留空自动生成贴合本校风格的学长/学姐文案口吻" />
+    </div>
+    <div class="field">
+      <label><span>首条核心宿舍校规（选填，留空按限电标准自动生成）</span></label>
+      <textarea class="textarea" id="newSchoolFirstRule" style="min-height:68px;" placeholder="如：学生公寓限电 800W，允许合规电吹风与饮水机，严禁明火、电磁炉及电池入室充电。"></textarea>
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('addSchoolModal')">取消</button>
+      <button class="btn btn-primary" onclick="submitNewSchool()">立即创建并切换到该校</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== Modal: API Key Config ==================== -->
+<div class="modal-backdrop" id="apiModal">
+  <div class="modal-card" style="max-width:460px;">
+    <div class="modal-header">
+      <div>
+        <div class="card-title">DeepSeek 大模型接入配置</div>
+        <div class="card-sub">后端已配置默认密钥时留空即可直接调用真实 API</div>
+      </div>
+      <button class="icon-btn" onclick="closeModal('apiModal')">✕</button>
+    </div>
+    <div class="field">
+      <label><span>临时覆盖 API Key（选填，仅存当前浏览器会话）</span></label>
+      <input class="input" id="overrideApiKey" type="password" placeholder="留空则使用服务端环境变量 DEEPSEEK_API_KEY" />
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('apiModal')">关闭</button>
+      <button class="btn btn-primary" onclick="saveApiKeyOverride()">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== Modal: Listing Detail ==================== -->
+<div class="modal-backdrop" id="listingModal">
+  <div class="modal-card" id="listingModalContent"></div>
+</div>
+
+<div class="toast-container" id="toastContainer"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
