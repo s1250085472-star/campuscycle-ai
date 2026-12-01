@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-CampusCycle AI — 校园多租户 AI 二手流转平台（升级版 MVP）
-核心特性：
-1. 零第三方依赖（仅使用 Python 3 标准库），直接运行即可启动。
-2. 完整多租户高校管理：支持自由新增/编辑/删除高校租户，独立维护各校限电标准、文案人设与 RAG 校规知识库，自动本地 JSON 持久化。
-3. 精细化多因子混合估价引擎：针对不同商品品类（手机电脑、摄影影音、数码外设、教材教辅、代步工具、乐器运动、潮玩卡带、美妆服饰、小家电、日用）建立差异化折旧曲线与品牌保值系数，结合使用时长/成色/发票在保/瑕疵标签与 DeepSeek 市场行情校准，彻底解决不同商品估值失真问题。
-4. 真实多租户校园集市：支持 AI 生成文案与估价后一键上架本校集市、按分类筛选、点击商品直接发起本校校规合规检测。
-5. 校友级 RAG 导购实验室：支持单模式提问与「无 RAG vs 有 RAG」同屏双栏对比，直观呈现幻觉治理效果。
+CampusCycle AI 3.0 — 校园多租户 AI 二手流转平台（多模态识图估价 + 精准二手行情版）
+核心能力：
+1. 零第三方依赖（纯 Python 3 标准库），支持本地运行与多云端一键部署。
+2. 原生多模态图片识物与估价（DeepSeek-V4.1-Flash Vision）：上传/拖拽/粘贴商品实拍图，自动识别品牌型号、目测成色、可见配件与瑕疵，并直接估算当前二手市场成交价。
+3. 精准二手行情估价模型：摆脱旧版简单原价打折的失真做法，直接基于当前渠道全新价 + 迭代周期折价 + 闲鱼/转转/校园实测成交行情进行估价，并给出透明因子拆解。
+4. 完整多租户高校管理与 RAG 校规知识库 CRUD，支持本地持久化与公开防刷保护。
 """
 
 from __future__ import annotations
@@ -29,22 +28,22 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DATA_FILE = Path(os.environ.get("CAMPUSCYCLE_DATA_FILE", str(BASE_DIR / "campuscycle_data.json")))
 
-# 兼容 Render / Railway / Zeabur / Hugging Face Spaces 动态 PORT 注入
 PORT = int(os.environ.get("PORT") or os.environ.get("CAMPUSCYCLE_PORT") or "8080")
 HOST = os.environ.get("CAMPUSCYCLE_HOST") or ("0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
 DEFAULT_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-DEFAULT_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
+# deepseek-flash (DeepSeek-V4.1-Flash) 原生支持 text + image 多模态输入且速度极快
+DEFAULT_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
+VISION_MODEL = os.environ.get("DEEPSEEK_VISION_MODEL", "deepseek-flash")
 DEFAULT_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
-# 公开部署防刷保护：使用服务端默认密钥时的单日最大调用次数（设为 0 表示不限制）
+
 DAILY_API_LIMIT = int(os.environ.get("CAMPUSCYCLE_DAILY_LIMIT", "200"))
 _DAILY_USAGE = {"date": time.strftime("%Y-%m-%d"), "count": 0}
 
-# DeepSeek-V3 参考单价（元/百万 tokens）
 INPUT_PRICE_PER_1M_CNY = 2.0
 OUTPUT_PRICE_PER_1M_CNY = 8.0
 
 # =============================================================================
-# 1. 默认多租户高校与集市种子数据（支持本地持久化与动态增删改）
+# 1. 多租户高校与集市种子数据（支持本地持久化与动态增删改）
 # =============================================================================
 DEFAULT_TENANTS: dict[str, dict[str, Any]] = {
     "tech_u": {
@@ -54,9 +53,9 @@ DEFAULT_TENANTS: dict[str, dict[str, Any]] = {
         "domain": "@xinghe.edu.cn",
         "campus_spots": "南区宿舍楼下 / 东门快递站 / 图书馆一楼",
         "style_prompt": (
-            "你是星河理工大学的懂行学长/学姐，说话幽默接地气，熟悉本校黑话"
-            "（如‘一战成硕’、‘早八续命’、‘南区宿舍自提’、‘不刀不墨迹’），"
-            "文案简短有梗、重点突出成色和交接便利性，绝不说官话和机械客服语。"
+            "你是星河理工大学的懂行学长/学姐，说话真诚接地气，熟悉本校交接习惯"
+            "（如‘南区宿舍自提’、‘图书馆门口当面验机’、‘不墨迹可小刀’），"
+            "文案简短有重点、突出成色细节和性价比，绝不说官话和机械客服语。"
         ),
         "dorm_power_limit_w": 300,
         "builtin": True,
@@ -96,8 +95,7 @@ DEFAULT_TENANTS: dict[str, dict[str, Any]] = {
         "campus_spots": "东苑快递站 / 樱花大道 / 西区食堂门口",
         "style_prompt": (
             "你是青禾综合大学的温柔热心校友，擅长用轻松生活化的校园口吻写二手文案"
-            "（如‘退坑回血’、‘九成新几乎没用过’、‘东苑快递站门口面交或跑腿送到楼下’），"
-            "语言真诚自然，能戳中同学性价比和省心需求。"
+            "（如‘退坑回血’、‘东苑快递站门口面交’），语言真诚自然，突出性价比和省心。"
         ),
         "dorm_power_limit_w": 500,
         "builtin": True,
@@ -128,13 +126,13 @@ DEFAULT_LISTINGS: list[dict[str, Any]] = [
         "item_name": "MacBook Air M2 16G+512G 午夜色",
         "category": "手机/平板/电脑",
         "condition": "95新（轻微使用）",
-        "usage_duration": "6-12个月",
+        "usage_duration": "1-2年",
         "original_price": 8999,
-        "price": 6280,
-        "fast_price": 5850,
-        "patient_price": 6650,
-        "copy": "【95新自用回血】MacBook Air M2 16+512G，电池循环仅42次，在保且箱说发票全！写代码/做毕设丝滑不卡，南区宿舍楼下或图书馆当面验机，爽快同学送内胆包+扩展坞！",
-        "tags": ["在保修期内", "发票/购买记录齐全", "原盒包装配件全"],
+        "price": 4650,
+        "fast_price": 4300,
+        "patient_price": 4950,
+        "copy": "【95新自用回血】MacBook Air M2 16+512G，电池健康92%，箱说发票全！日常写代码做毕设丝滑续航顶，南区宿舍楼下或图书馆一楼当面验机，爽快送内胆包+扩展坞。",
+        "tags": ["发票/购买记录齐全", "原盒包装配件全"],
         "audit_status": "通过（合规）",
         "seller": "计科23级 · 已认证",
         "created_at": "今天 14:20",
@@ -149,10 +147,10 @@ DEFAULT_LISTINGS: list[dict[str, Any]] = [
         "condition": "95新（轻微使用）",
         "usage_duration": "1-6个月",
         "original_price": 78,
-        "price": 32,
-        "fast_price": 26,
-        "patient_price": 38,
-        "copy": "【一战成硕接力】张剑黄皮书全套无缺页，仅铅笔勾画重点，附带整理好的作文模板活页！南区自提或校园跑腿直达寝室，祝接手的学弟学妹顺利上岸！",
+        "price": 26,
+        "fast_price": 20,
+        "patient_price": 32,
+        "copy": "【上岸接力】张剑黄皮书全套无缺页，仅少量铅笔勾画，附带整理好的大小作文模板活页。南区自提或校园跑腿直达寝室，祝接手的同学顺利上岸！",
         "tags": ["含高价值赠品/学霸笔记"],
         "audit_status": "通过（合规）",
         "seller": "自动化22级 · 已认证",
@@ -168,10 +166,10 @@ DEFAULT_LISTINGS: list[dict[str, Any]] = [
         "condition": "9成新（正常痕迹）",
         "usage_duration": "6-12个月",
         "original_price": 179,
-        "price": 75,
-        "fast_price": 65,
-        "patient_price": 88,
-        "copy": "【早八续命装备】米家 1S 护眼台灯 12W 远低于本校 300W 限电标准，带 3C 认证宿管检查秒过！无频闪支持米家调色温，毕业打包出，东门快递站自提。",
+        "price": 68,
+        "fast_price": 58,
+        "patient_price": 78,
+        "copy": "【合规宿舍灯】米家 1S 护眼台灯 12W 远低于本校 300W 限电标准，带 3C 认证宿管检查稳过。无频闪可调色温，毕业打包出，东门快递站自提。",
         "tags": ["原盒包装配件全"],
         "audit_status": "通过（合规）",
         "seller": "机械22级 · 已认证",
@@ -186,11 +184,11 @@ DEFAULT_LISTINGS: list[dict[str, Any]] = [
         "category": "摄影/影音/耳机",
         "condition": "99新（几乎无痕）",
         "usage_duration": "1-6个月",
-        "original_price": 2499,
-        "price": 1680,
-        "fast_price": 1520,
-        "patient_price": 1820,
-        "copy": "【退坑回血】图书馆自习神器 XM5，戴了不到十次几乎全新，原装收纳盒、音频线和京东电子发票全在！东苑快递站门口面交试听，不墨迹直接拍～",
+        "original_price": 2199,
+        "price": 1350,
+        "fast_price": 1220,
+        "patient_price": 1480,
+        "copy": "【退坑回血】图书馆自习神器 XM5，戴了不到十次耳罩干净无脱皮，原装收纳盒、音频线和电子发票都在！东苑快递站门口面交试听。",
         "tags": ["在保修期内", "发票/购买记录齐全", "原盒包装配件全"],
         "audit_status": "通过（合规）",
         "seller": "新闻24级 · 已认证",
@@ -206,10 +204,10 @@ DEFAULT_LISTINGS: list[dict[str, Any]] = [
         "condition": "9成新（正常痕迹）",
         "usage_duration": "1-2年",
         "original_price": 2198,
-        "price": 1080,
-        "fast_price": 960,
-        "patient_price": 1200,
-        "copy": "【校园通勤利器】捷安特 ATX 720，变速顺滑刹车灵敏，平时停在车棚保养很好。毕业带不走忍痛割爱，附送车锁+水壶架，樱花大道现场试骑过户！",
+        "price": 980,
+        "fast_price": 880,
+        "patient_price": 1100,
+        "copy": "【校园通勤利器】捷安特 ATX 720，变速顺滑刹车灵敏，平时停在车棚保养很好。毕业带不走忍痛割爱，附送车锁+水壶架，樱花大道现场试骑！",
         "tags": ["发票/购买记录齐全", "含高价值赠品/学霸笔记"],
         "audit_status": "通过（合规）",
         "seller": "经管22级 · 已认证",
@@ -229,15 +227,8 @@ def load_store() -> None:
     if DATA_FILE.exists():
         try:
             saved = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-            if isinstance(saved.get("tenants"), dict) and saved["tenants"]:
-                TENANTS = saved["tenants"]
-            else:
-                TENANTS = copy.deepcopy(DEFAULT_TENANTS)
-            if isinstance(saved.get("listings"), list):
-                LISTINGS = saved["listings"]
-            else:
-                LISTINGS = copy.deepcopy(DEFAULT_LISTINGS)
-            # 确保基础双校存在以兼容 eval_rag_benchmark.py
+            TENANTS = saved["tenants"] if isinstance(saved.get("tenants"), dict) and saved["tenants"] else copy.deepcopy(DEFAULT_TENANTS)
+            LISTINGS = saved["listings"] if isinstance(saved.get("listings"), list) else copy.deepcopy(DEFAULT_LISTINGS)
             for k, v in DEFAULT_TENANTS.items():
                 if k not in TENANTS:
                     TENANTS[k] = copy.deepcopy(v)
@@ -251,8 +242,11 @@ def load_store() -> None:
 
 def save_store() -> None:
     try:
-        payload = {"tenants": TENANTS, "listings": LISTINGS}
-        DATA_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+        DATA_FILE.write_text(
+            json.dumps({"tenants": TENANTS, "listings": LISTINGS}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     except Exception:
         pass
 
@@ -260,7 +254,7 @@ def save_store() -> None:
 load_store()
 
 # =============================================================================
-# 2. 轻量级 RAG 混合检索引擎（保留并优化，兼容 eval_rag_benchmark.py）
+# 2. 轻量级 RAG 混合检索引擎（兼容 eval_rag_benchmark.py）
 # =============================================================================
 def _tokenize(text: str) -> set[str]:
     text_lower = text.lower()
@@ -293,102 +287,101 @@ def retrieve_rules(tenant_id: str, query: str, top_k: int = 3) -> list[dict[str,
 
 
 # =============================================================================
-# 3. 精细化多品类差异化智能定价引擎 + AI 风控与隐私脱敏检测
+# 3. 贴合真实二手市场的兜底物理估价模型 + AI 风控检测
 # =============================================================================
 CATEGORY_PRICING_PROFILES: dict[str, dict[str, Any]] = {
     "手机/平板/电脑": {
-        "base_retention": 0.72,
-        "annual_decay": 0.14,
-        "floor_ratio": 0.22,
-        "spread_fast": 0.92,
-        "spread_patient": 1.07,
-        "fallback_msrp": 4500,
-        "desc": "高流通硬通货，保值率高，价格区间紧凑",
+        "base_retention": 0.60,
+        "annual_decay": 0.22,
+        "floor_ratio": 0.16,
+        "spread_fast": 0.90,
+        "spread_patient": 1.08,
+        "fallback_msrp": 3800,
+        "desc": "受新款换代与百亿补贴影响大，需按当前渠道全新价与代数折旧",
     },
     "摄影/影音/耳机": {
-        "base_retention": 0.66,
-        "annual_decay": 0.12,
-        "floor_ratio": 0.25,
-        "spread_fast": 0.90,
+        "base_retention": 0.58,
+        "annual_decay": 0.16,
+        "floor_ratio": 0.20,
+        "spread_fast": 0.89,
         "spread_patient": 1.09,
-        "fallback_msrp": 1800,
-        "desc": "镜头/旗舰耳机保值稳定，成色与箱说影响明显",
+        "fallback_msrp": 1500,
+        "desc": "镜头/热门相机保值较强，无线耳机受电池衰减影响明显",
     },
     "外设/数码配件": {
-        "base_retention": 0.56,
-        "annual_decay": 0.16,
+        "base_retention": 0.48,
+        "annual_decay": 0.20,
+        "floor_ratio": 0.15,
+        "spread_fast": 0.85,
+        "spread_patient": 1.12,
+        "fallback_msrp": 220,
+        "desc": "键鼠/显示器/充电配件，拆封后即进入二手折价区间",
+    },
+    "教材/考研/考公资料": {
+        "base_retention": 0.35,
+        "annual_decay": 0.20,
+        "floor_ratio": 0.12,
+        "spread_fast": 0.78,
+        "spread_patient": 1.18,
+        "fallback_msrp": 55,
+        "desc": "时效性强，最新版与优质学霸笔记具备小幅溢价",
+    },
+    "台灯/宿舍小家电": {
+        "base_retention": 0.40,
+        "annual_decay": 0.22,
+        "floor_ratio": 0.12,
+        "spread_fast": 0.82,
+        "spread_patient": 1.14,
+        "fallback_msrp": 120,
+        "desc": "校园供给充足，毕业季折旧快，合规低功率款更好出",
+    },
+    "自行车/电动车/滑板": {
+        "base_retention": 0.52,
+        "annual_decay": 0.18,
         "floor_ratio": 0.18,
         "spread_fast": 0.87,
         "spread_patient": 1.12,
-        "fallback_msrp": 260,
-        "desc": "键盘/鼠标/显示器/移动电源等，受新品迭代影响中等",
-    },
-    "教材/考研/考公资料": {
-        "base_retention": 0.40,
-        "annual_decay": 0.15,
-        "floor_ratio": 0.15,
-        "spread_fast": 0.80,
-        "spread_patient": 1.18,
-        "fallback_msrp": 58,
-        "desc": "刚需低单价，优质学霸笔记/最新真题具备溢价空间",
-    },
-    "台灯/宿舍小家电": {
-        "base_retention": 0.46,
-        "annual_decay": 0.18,
-        "floor_ratio": 0.15,
-        "spread_fast": 0.84,
-        "spread_patient": 1.14,
-        "fallback_msrp": 140,
-        "desc": "毕业季供给量大，折旧较快，合规低功率款更易成交",
-    },
-    "自行车/电动车/滑板": {
-        "base_retention": 0.58,
-        "annual_decay": 0.15,
-        "floor_ratio": 0.20,
-        "spread_fast": 0.88,
-        "spread_patient": 1.12,
-        "fallback_msrp": 1200,
-        "desc": "校园强刚需，品牌车保值好，电池损耗/车况为核心定价因素",
+        "fallback_msrp": 1100,
+        "desc": "品牌车保值稳，电动车电池损耗是核心折价项",
     },
     "乐器/运动/户外装备": {
-        "base_retention": 0.60,
-        "annual_decay": 0.10,
-        "floor_ratio": 0.24,
-        "spread_fast": 0.88,
+        "base_retention": 0.54,
+        "annual_decay": 0.12,
+        "floor_ratio": 0.20,
+        "spread_fast": 0.87,
         "spread_patient": 1.12,
-        "fallback_msrp": 600,
-        "desc": "物理寿命长、年折旧慢，成色好极易被同好接手",
+        "fallback_msrp": 550,
+        "desc": "耐用周期长、折旧相对平缓，品牌球拍/吉他易成交",
     },
     "文创/潮玩/游戏卡带": {
-        "base_retention": 0.76,
-        "annual_decay": 0.06,
-        "floor_ratio": 0.35,
-        "spread_fast": 0.92,
-        "spread_patient": 1.10,
-        "fallback_msrp": 320,
-        "desc": "Switch 卡带/乐高/热门潮玩流通极强，残值率最高",
+        "base_retention": 0.72,
+        "annual_decay": 0.08,
+        "floor_ratio": 0.30,
+        "spread_fast": 0.91,
+        "spread_patient": 1.09,
+        "fallback_msrp": 300,
+        "desc": "热门 Switch 卡带/乐高流通极强，残值率最高",
     },
     "美妆/服饰/鞋包": {
-        "base_retention": 0.42,
-        "annual_decay": 0.20,
-        "floor_ratio": 0.12,
-        "spread_fast": 0.82,
+        "base_retention": 0.36,
+        "annual_decay": 0.24,
+        "floor_ratio": 0.10,
+        "spread_fast": 0.80,
         "spread_patient": 1.15,
-        "fallback_msrp": 300,
-        "desc": "贴身/非标品类，全新未拆与已拆封价差极大",
+        "fallback_msrp": 280,
+        "desc": "非标贴身品类，全新未拆与已拆封/穿洗价差悬殊",
     },
     "生活日用/收纳杂物": {
-        "base_retention": 0.36,
-        "annual_decay": 0.22,
+        "base_retention": 0.32,
+        "annual_decay": 0.25,
         "floor_ratio": 0.10,
         "spread_fast": 0.78,
-        "spread_patient": 1.18,
-        "fallback_msrp": 60,
-        "desc": "快消日用折旧快，建议低价打包随缘出",
+        "spread_patient": 1.16,
+        "fallback_msrp": 50,
+        "desc": "低单价快消品，主打校内自提省运费",
     },
 }
 
-# 向后兼容旧分类名映射
 LEGACY_CATEGORY_MAP = {
     "教材教辅": "教材/考研/考公资料",
     "台灯小家电": "台灯/宿舍小家电",
@@ -398,44 +391,42 @@ LEGACY_CATEGORY_MAP = {
 }
 
 CONDITION_MULTIPLIER: dict[str, tuple[float, str]] = {
-    "全新未拆": (1.22, "全新未拆封，接近新品市场价"),
-    "99新（几乎无痕）": (1.08, "准新状态，无明显使用痕迹"),
+    "全新未拆": (1.28, "全新未拆封，接近当前渠道全新价"),
+    "99新（几乎无痕）": (1.08, "几乎全新，仅拆封或极少使用"),
     "95新（轻微使用）": (1.00, "成色优秀，仅轻微正常使用痕迹"),
     "九五新": (1.00, "成色优秀，仅轻微正常使用痕迹"),
-    "9成新（正常痕迹）": (0.88, "正常使用痕迹，功能完好"),
-    "九成新": (0.88, "正常使用痕迹，功能完好"),
-    "8成新（明显磨损）": (0.72, "外观有明显磨损或划痕"),
-    "八成新（有使用痕迹）": (0.72, "外观有明显磨损或划痕"),
-    "战损成色（功能正常）": (0.52, "外观磨损较重，按实用功能折价"),
-    "伊拉克成色（功能正常）": (0.52, "外观磨损较重，按实用功能折价"),
+    "9成新（正常痕迹）": (0.86, "正常使用痕迹，功能完好"),
+    "九成新": (0.86, "正常使用痕迹，功能完好"),
+    "8成新（明显磨损）": (0.68, "存在明显划痕或使用磨损"),
+    "八成新（有使用痕迹）": (0.68, "存在明显划痕或使用磨损"),
+    "战损成色（功能正常）": (0.48, "外观磨损较重，按实用价值折价"),
+    "伊拉克成色（功能正常）": (0.48, "外观磨损较重，按实用价值折价"),
 }
 
 USAGE_YEARS_MAP: dict[str, float] = {
-    "未拆封 / 1个月内": 0.05,
-    "1-6个月": 0.35,
-    "6-12个月": 0.85,
-    "1-2年": 1.5,
-    "2年以上": 2.6,
+    "未拆封 / 1个月内": 0.08,
+    "1-6个月": 0.4,
+    "6-12个月": 0.9,
+    "1-2年": 1.6,
+    "2年以上": 2.8,
 }
 
-# 高保值品牌关键词识别（品牌、加权系数、说明）
 BRAND_TIERS: list[tuple[str, float, str]] = [
-    (r"apple|macbook|iphone|ipad|airpods|apple\s*watch|苹果", 1.13, "Apple 生态强保值品牌 (+13%)"),
-    (r"富士|fujifilm|徕卡|leica|哈苏|理光|gr3", 1.18, "高溢价/紧俏影像品牌 (+18%)"),
-    (r"sony|索尼|佳能|canon|尼康|nikon|大疆|dji|bose", 1.09, "一线影像/声学高保值品牌 (+9%)"),
-    (r"switch|任天堂|nintendo|ps5|乐高|lego|泡泡玛特|popmart", 1.12, "高流通潮玩/游戏主机品牌 (+12%)"),
-    (r"捷安特|giant|美利达|merida|崔克|trek|九号|ninebot|小牛|niu", 1.10, "高保值头部代步品牌 (+10%)"),
-    (r"华为|huawei|thinkpad|rog|外星人|戴森|dyson|hhkb|罗技|logitech|尤尼克斯|yonex|雅马哈|yamaha|泰勒|马丁", 1.07, "口碑头部品牌保值加成 (+7%)"),
-    (r"小米|redmi|红米|oppo|vivo|联想|拯救者|小新|雷蛇|机械革命|倍思|安克|anker", 1.02, "主流高性价比品牌 (+2%)"),
+    (r"富士|fujifilm|徕卡|leica|理光|gr3", 1.16, "紧俏影像品牌保值加成 (+16%)"),
+    (r"apple|macbook|iphone|ipad|airpods|apple\s*watch|苹果", 1.09, "Apple 生态高流通保值 (+9%)"),
+    (r"switch|任天堂|nintendo|ps5|乐高|lego", 1.10, "高流通主机/积木品牌 (+10%)"),
+    (r"sony|索尼|佳能|canon|尼康|nikon|大疆|dji|bose", 1.07, "一线影像/声学品牌 (+7%)"),
+    (r"捷安特|giant|美利达|merida|崔克|trek|九号|ninebot|小牛|niu", 1.08, "头部代步品牌 (+8%)"),
+    (r"华为|huawei|thinkpad|rog|戴森|dyson|hhkb|罗技|logitech|尤尼克斯|yonex|雅马哈|yamaha", 1.05, "高口碑头部品牌 (+5%)"),
 ]
 
 TAG_ADJUSTMENTS: dict[str, tuple[float, str]] = {
-    "在保修期内": (0.06, "仍在官方保修期内 (+6%)"),
-    "发票/购买记录齐全": (0.04, "具备正规发票/凭证，降低信任成本 (+4%)"),
-    "原盒包装配件全": (0.04, "箱说配件齐全，提升转手残值 (+4%)"),
-    "含高价值赠品/学霸笔记": (0.07, "附赠实用配件/稀缺学霸笔记 (+7%)"),
-    "有外观划痕/磕碰": (-0.12, "存在外观划痕或磕碰 (-12%)"),
-    "电池健康<85%/有小暗病": (-0.18, "存在电池损耗或功能小瑕疵 (-18%)"),
+    "在保修期内": (0.05, "官方在保，买家顾虑低 (+5%)"),
+    "发票/购买记录齐全": (0.03, "来源清晰可验真 (+3%)"),
+    "原盒包装配件全": (0.03, "箱说配件齐全 (+3%)"),
+    "含高价值赠品/学霸笔记": (0.06, "附带实用赠品或优质笔记 (+6%)"),
+    "有外观划痕/磕碰": (-0.14, "外观磕碰/划痕折价 (-14%)"),
+    "电池健康<85%/有小暗病": (-0.20, "电池老化或功能瑕疵折价 (-20%)"),
 }
 
 PROHIBITED_PATTERNS = [
@@ -474,46 +465,39 @@ def compute_smart_price(
     tags: list[str] | None = None,
     notes: str = "",
 ) -> dict[str, Any]:
-    """Layer 1：精细化多因子差异化定价引擎（严格按品类、品牌、时长、成色、加减项计算，绝不用无关中位数拉偏）。"""
+    """兜底离线物理折旧模型（仅在无 API Key 或解析异常时启用；在线模式下以 DeepSeek 真实二手市场行情为主）。"""
     norm_cat = LEGACY_CATEGORY_MAP.get(category, category)
     profile = CATEGORY_PRICING_PROFILES.get(norm_cat, CATEGORY_PRICING_PROFILES["生活日用/收纳杂物"])
-    cond_mult, cond_desc = CONDITION_MULTIPLIER.get(condition, (0.88, "正常使用成色"))
-    years = USAGE_YEARS_MAP.get(usage_duration, 0.85)
+    cond_mult, cond_desc = CONDITION_MULTIPLIER.get(condition, (0.86, "正常使用成色"))
+    years = USAGE_YEARS_MAP.get(usage_duration, 0.9)
     tags = tags or []
 
-    # 1. 锚定新品原价（有原价绝不混入无关商品均值；未填原价时先用子类 fallback 并在后续由 AI 校准）
     has_orig = bool(original_price and original_price > 0)
     anchor_msrp = float(original_price) if has_orig else float(profile["fallback_msrp"])
 
-    # 美妆/服饰已拆封特殊折旧规则
     base_ret = profile["base_retention"]
-    if norm_cat == "美妆/服饰/鞋包" and condition == "全新未拆":
-        base_ret = 0.68
-    elif norm_cat == "美妆/服饰/鞋包" and condition != "全新未拆":
-        base_ret = 0.36
+    if norm_cat == "美妆/服饰/鞋包":
+        base_ret = 0.65 if condition == "全新未拆" else 0.30
 
-    # 2. 时间指数衰减
     time_factor = math.pow(1.0 - profile["annual_decay"], years)
     if condition == "全新未拆":
-        time_factor = max(time_factor, 0.92)
+        time_factor = max(time_factor, 0.90)
 
-    # 3. 品牌保值识别
     combined_text = f"{item_name} {notes}"
     brand_mult = 1.0
-    brand_reason = "常规品牌（按品类基准保值率计算）"
+    brand_reason = "常规品牌"
     for pattern, mult, reason in BRAND_TIERS:
         if re.search(pattern, combined_text, re.I):
             brand_mult = mult
             brand_reason = reason
             break
 
-    # 4. 加分/减分标签调整（同时扫描 notes 中的隐性瑕疵/附赠）
     tag_delta = 0.0
     breakdown: list[dict[str, str]] = [
         {"label": f"品类基准（{norm_cat}）", "value": f"{round(base_ret * 100)}%", "note": profile["desc"]},
         {"label": f"成色系数（{condition}）", "value": f"×{cond_mult:.2f}", "note": cond_desc},
-        {"label": f"时间衰减（{usage_duration}）", "value": f"×{time_factor:.2f}", "note": f"年化折旧约 {round(profile['annual_decay']*100)}%"},
-        {"label": "品牌保值力", "value": f"×{brand_mult:.2f}", "note": brand_reason},
+        {"label": f"使用时长衰减（{usage_duration}）", "value": f"×{time_factor:.2f}", "note": f"年化折旧约 {round(profile['annual_decay']*100)}%"},
+        {"label": "品牌流通度", "value": f"×{brand_mult:.2f}", "note": brand_reason},
     ]
     for t in tags:
         if t in TAG_ADJUSTMENTS:
@@ -521,13 +505,8 @@ def compute_smart_price(
             tag_delta += d
             breakdown.append({"label": t, "value": f"{'+' if d > 0 else ''}{round(d*100)}%", "note": desc})
 
-    if "有外观划痕/磕碰" not in tags and re.search(r"划痕|磕碰|掉漆|破损|缺页", notes):
-        tag_delta -= 0.08
-        breakdown.append({"label": "备注瑕疵检测", "value": "-8%", "note": "备注提及外观磨损或瑕疵"})
-
-    # 5. 合成最终残值率并施加严格上下限护栏
     raw_ratio = base_ret * cond_mult * time_factor * brand_mult * (1.0 + tag_delta)
-    max_ratio = 0.94 if condition == "全新未拆" else (0.86 if brand_mult >= 1.12 else 0.82)
+    max_ratio = 0.90 if condition == "全新未拆" else 0.78
     final_ratio = max(profile["floor_ratio"], min(max_ratio, raw_ratio))
 
     rec_raw = anchor_msrp * final_ratio
@@ -535,9 +514,8 @@ def compute_smart_price(
     fast_price = _round_nice_price(rec_raw * profile["spread_fast"])
     patient_price = _round_nice_price(rec_raw * profile["spread_patient"])
 
-    # 保证严格递增且不超过原价（当用户填了原价时）
     if has_orig:
-        cap = max(1, int(anchor_msrp * 0.96)) if anchor_msrp >= 10 else max(1, int(anchor_msrp))
+        cap = max(1, int(anchor_msrp * 0.94)) if anchor_msrp >= 10 else max(1, int(anchor_msrp))
         rec_price = min(rec_price, cap)
         patient_price = min(max(patient_price, rec_price + (1 if rec_price < 50 else 5)), cap)
         fast_price = min(fast_price, max(1, rec_price - (1 if rec_price < 50 else 5)))
@@ -549,16 +527,15 @@ def compute_smart_price(
         "fast_price": fast_price,
         "recommend_price": rec_price,
         "patient_price": patient_price,
+        "current_new_price": round(anchor_msrp),
         "estimated_msrp": round(anchor_msrp),
+        "market_range": f"¥{fast_price} - ¥{patient_price}",
         "has_original_price": has_orig,
         "retention_pct": round((rec_price / max(anchor_msrp, 1)) * 100, 1),
         "category_normalized": norm_cat,
-        "pricing_source": "多因子品类折旧模型",
-        "rationale": (
-            f"基于「{norm_cat}」差异化折旧曲线，结合{condition}与{usage_duration}使用时长计算，当前预估残值率约 "
-            f"{round((rec_price / max(anchor_msrp, 1)) * 100, 1)}%。"
-            + ("" if has_orig else "（未填写原价，当前按品类参考新品价估算；接入 DeepSeek 后会自动识别具体型号市场价。）")
-        ),
+        "pricing_source": "离线品类折旧模型",
+        "rationale": f"基于「{norm_cat}」折旧曲线与{condition}/{usage_duration}综合估算（配置 DeepSeek API Key 可实时按闲鱼/渠道市场行情精准估价）。",
+        "bargain_tip": "建议按推荐价略高 5% 挂出，给同校同学预留小刀空间。",
         "breakdown": breakdown,
     }
 
@@ -588,36 +565,44 @@ def run_risk_audit(text: str, tenant_id: str) -> dict[str, Any]:
 
 
 # =============================================================================
-# 4. DeepSeek / OpenAI 兼容大模型调用封装（含 JSON 结构化估价 + 文案联合生成）
+# 4. DeepSeek 多模态（文本 + 图片）调用封装
 # =============================================================================
+def _check_daily_quota(using_server_key: bool) -> bool:
+    if not using_server_key or DAILY_API_LIMIT <= 0:
+        return True
+    today = time.strftime("%Y-%m-%d")
+    if _DAILY_USAGE["date"] != today:
+        _DAILY_USAGE["date"] = today
+        _DAILY_USAGE["count"] = 0
+    if _DAILY_USAGE["count"] >= DAILY_API_LIMIT:
+        return False
+    _DAILY_USAGE["count"] += 1
+    return True
+
+
 def call_deepseek(
     system_prompt: str,
     user_prompt: str,
     api_key: str = "",
     base_url: str = "",
     model: str = "",
-    max_tokens: int = 650,
-    temperature: float = 0.5,
+    max_tokens: int = 1600,
+    temperature: float = 0.4,
+    image_data: str = "",
+    reasoning_effort: str = "low",
 ) -> dict[str, Any]:
     resolved_key = (api_key or DEFAULT_API_KEY).strip()
     resolved_url = (base_url or DEFAULT_BASE_URL).strip().rstrip("/")
-    resolved_model = (model or DEFAULT_MODEL).strip()
+    has_image = bool(image_data and image_data.startswith("data:image/"))
+    resolved_model = (model or (VISION_MODEL if has_image else DEFAULT_MODEL)).strip()
     using_server_key = (not api_key.strip()) and bool(DEFAULT_API_KEY.strip())
 
     t0 = time.perf_counter()
-    # 公开部署防刷保护：使用服务端默认密钥超出单日上限时自动降级演示模式
-    if using_server_key and DAILY_API_LIMIT > 0:
-        today = time.strftime("%Y-%m-%d")
-        if _DAILY_USAGE["date"] != today:
-            _DAILY_USAGE["date"] = today
-            _DAILY_USAGE["count"] = 0
-        if _DAILY_USAGE["count"] >= DAILY_API_LIMIT:
-            resolved_key = ""
-        else:
-            _DAILY_USAGE["count"] += 1
+    if resolved_key and not _check_daily_quota(using_server_key):
+        resolved_key = ""
 
     if not resolved_key:
-        time.sleep(0.28)
+        time.sleep(0.25)
         latency_ms = round((time.perf_counter() - t0) * 1000)
         return {
             "mode": "demo_mock",
@@ -629,21 +614,32 @@ def call_deepseek(
             "latency_ms": latency_ms,
         }
 
+    user_content: Any
+    if has_image:
+        user_content = [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": image_data}},
+        ]
+    else:
+        user_content = user_prompt
+
+    req_body: dict[str, Any] = {
+        "model": resolved_model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    # DeepSeek-V4.1-Flash / Pro 支持 reasoning_effort，设为 low 可兼顾高准确与秒级响应
+    if "flash" in resolved_model or "v4" in resolved_model:
+        req_body["reasoning_effort"] = reasoning_effort
+
     endpoint = f"{resolved_url}/chat/completions"
-    payload = json.dumps(
-        {
-            "model": resolved_model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
-    ).encode("utf-8")
     req = urllib.request.Request(
         endpoint,
-        data=payload,
+        data=json.dumps(req_body).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {resolved_key}",
@@ -651,7 +647,7 @@ def call_deepseek(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=35) as resp:
+        with urllib.request.urlopen(req, timeout=45) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         latency_ms = round((time.perf_counter() - t0) * 1000)
         usage = data.get("usage", {})
@@ -662,7 +658,8 @@ def call_deepseek(
             + (c_tok / 1_000_000) * OUTPUT_PRICE_PER_1M_CNY,
             6,
         )
-        content = data["choices"][0]["message"]["content"].strip()
+        msg = data["choices"][0]["message"]
+        content = (msg.get("content") or "").strip()
         return {
             "mode": "live_api",
             "model": resolved_model,
@@ -677,7 +674,7 @@ def call_deepseek(
         return {
             "mode": "error",
             "model": resolved_model,
-            "content": f"[API 调用失败：{exc}，请检查 Key/Base URL 或清空 Key 使用离线演示模式]",
+            "content": f"[API 调用失败：{exc}]",
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "cost_cny": 0.0,
@@ -700,72 +697,71 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
         return None
 
 
-def calibrate_price_with_llm(
-    base_pricing: dict[str, Any],
+def finalize_ai_pricing(
+    fallback_pricing: dict[str, Any],
     llm_json: dict[str, Any],
     original_price: float | None,
+    used_vision: bool = False,
 ) -> dict[str, Any]:
-    """用 DeepSeek 真实市场行情校准 Layer 1 估价，并施加合理性护栏防止幻觉报价。"""
-    merged = copy.deepcopy(base_pricing)
+    """完全尊重 DeepSeek 基于 2026 真实二手市场的独立估价结果，只做基础数学一致性校验，绝不被旧公式拉偏！"""
+    merged = copy.deepcopy(fallback_pricing)
     try:
         ai_rec = float(llm_json.get("recommend_price", 0))
         ai_fast = float(llm_json.get("fast_price", 0))
         ai_pat = float(llm_json.get("patient_price", 0))
-        ai_msrp = float(llm_json.get("estimated_msrp", 0))
+        ai_new = float(llm_json.get("current_new_price") or llm_json.get("estimated_msrp") or 0)
     except (TypeError, ValueError):
         return merged
 
     if ai_rec <= 0:
         return merged
 
-    # 护栏：若用户填了原价，常规二手价格绝不允许超过原价（防止幻觉）
     has_orig = bool(original_price and original_price > 0)
-    msrp = float(original_price) if has_orig else (ai_msrp if ai_msrp > ai_rec else base_pricing["estimated_msrp"])
+    # 展示的参考新品价：优先展示 AI 识别的当前渠道全新价，若未给则用用户填入原价
+    ref_new = ai_new if ai_new > 0 else (float(original_price) if has_orig else fallback_pricing["estimated_msrp"])
 
-    if has_orig:
-        if ai_rec > original_price * 0.98:
-            ai_rec = min(ai_rec, original_price * 0.94)
-        # 避免 AI 估价与物理模型极端偏离超过 3 倍（除非极特殊收藏品）
-        if ai_rec < original_price * 0.05:
-            ai_rec = base_pricing["recommend_price"]
-
+    # 护栏：常规二手价不应高于参考新品价（除非明确标注稀缺溢价品，最多放宽至 1.05）
+    if has_orig and ai_rec > original_price * 1.02:
+        ai_rec = original_price * 0.92
     if ai_fast <= 0 or ai_fast >= ai_rec:
         ai_fast = ai_rec * 0.88
     if ai_pat <= ai_rec:
         ai_pat = ai_rec * 1.10
-    if has_orig:
-        ai_pat = min(ai_pat, original_price * 0.97)
+    if has_orig and ai_pat > original_price * 1.02:
+        ai_pat = original_price * 0.96
 
     rec_i = _round_nice_price(ai_rec)
-    fast_i = min(rec_i - (1 if rec_i < 50 else 5), _round_nice_price(ai_fast)) if rec_i > 5 else max(1, rec_i - 1)
-    pat_i = max(rec_i + (1 if rec_i < 50 else 5), _round_nice_price(ai_pat))
-    if has_orig and pat_i > original_price:
-        pat_i = int(original_price)
+    step = 1 if rec_i < 40 else (5 if rec_i < 300 else 10)
+    fast_i = max(1, min(rec_i - step, _round_nice_price(ai_fast))) if rec_i > step else max(1, rec_i - 1)
+    pat_i = max(rec_i + step, _round_nice_price(ai_pat))
 
-    merged["fast_price"] = max(1, fast_i)
-    merged["recommend_price"] = max(1, rec_i)
-    merged["patient_price"] = max(merged["recommend_price"], pat_i)
-    merged["estimated_msrp"] = round(msrp)
-    merged["retention_pct"] = round((merged["recommend_price"] / max(msrp, 1)) * 100, 1)
-    merged["pricing_source"] = "DeepSeek 市场行情校准 + 多因子品类模型"
+    merged["fast_price"] = fast_i
+    merged["recommend_price"] = rec_i
+    merged["patient_price"] = pat_i
+    merged["current_new_price"] = round(ref_new)
+    merged["estimated_msrp"] = round(float(original_price) if has_orig else ref_new)
+    merged["market_range"] = str(llm_json.get("market_range") or f"¥{fast_i} - ¥{pat_i}").strip()
+    base_denom = float(original_price) if has_orig else max(ref_new, 1.0)
+    merged["retention_pct"] = round((rec_i / max(base_denom, 1.0)) * 100, 1)
+    merged["pricing_source"] = "DeepSeek 视觉实拍 + 闲鱼行情估价" if used_vision else "DeepSeek 真实二手行情估价"
 
     if llm_json.get("rationale"):
         merged["rationale"] = str(llm_json["rationale"]).strip()
     if llm_json.get("bargain_tip"):
         merged["bargain_tip"] = str(llm_json["bargain_tip"]).strip()
     if isinstance(llm_json.get("market_factors"), list) and llm_json["market_factors"]:
-        extra = []
-        for item in llm_json["market_factors"][:4]:
+        factors = []
+        for item in llm_json["market_factors"][:5]:
             if isinstance(item, dict) and item.get("label"):
-                extra.append(
+                factors.append(
                     {
                         "label": str(item.get("label")),
                         "value": str(item.get("impact", "参考")),
                         "note": str(item.get("detail", "")),
                     }
                 )
-        if extra:
-            merged["breakdown"] = extra + merged["breakdown"][:2]
+        if factors:
+            merged["breakdown"] = factors
     return merged
 
 
@@ -774,8 +770,8 @@ def build_mock_copy(tenant_id: str, item_name: str, category: str, condition: st
     spots = tenant.get("campus_spots", "校内快递站或宿舍楼下")
     return (
         f"【{condition}诚心出】{item_name}！\n"
-        f"自用爱惜功能正常，属于「{category}」高性价比好物。参考行情推荐价 ¥{price_info['recommend_price']}（保值率约 {price_info['retention_pct']}%），"
-        f"支持在 {spots} 当面验货交易，同校同学不墨迹可小刀！"
+        f"自用爱惜功能正常，参考当前行情定价 ¥{price_info['recommend_price']}，"
+        f"支持在 {spots} 当面验货交易，同校同学爽快可小刀！"
     )
 
 
@@ -820,7 +816,7 @@ def _run_rag_query(tenant: dict[str, Any], question: str, use_rag: bool, api_key
     else:
         sys_prompt = "你是一个通用二手交易助手，请直接简洁回答买家的问题。"
 
-    llm = call_deepseek(sys_prompt, question, api_key=api_key, max_tokens=480, temperature=0.4)
+    llm = call_deepseek(sys_prompt, question, api_key=api_key, max_tokens=1000, temperature=0.3)
     answer = (
         llm["content"]
         if llm["mode"] in ("live_api", "error")
@@ -852,6 +848,16 @@ MIME_TYPES = {
     ".png": "image/png",
     ".json": "application/json; charset=utf-8",
 }
+
+VALID_CATEGORIES = list(CATEGORY_PRICING_PROFILES.keys())
+VALID_CONDITIONS = [
+    "全新未拆",
+    "99新（几乎无痕）",
+    "95新（轻微使用）",
+    "9成新（正常痕迹）",
+    "8成新（明显磨损）",
+    "战损成色（功能正常）",
+]
 
 
 class CampusCycleHandler(BaseHTTPRequestHandler):
@@ -894,7 +900,7 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             self._send_file(STATIC_DIR / "index.html")
         elif path == "/healthz":
-            self._send_json({"status": "ok", "tenants": len(TENANTS), "listings": len(LISTINGS)})
+            self._send_json({"status": "ok", "tenants": len(TENANTS), "listings": len(LISTINGS), "vision": True})
         elif path.startswith("/static/"):
             rel = path[len("/static/") :]
             safe = (STATIC_DIR / rel).resolve()
@@ -906,21 +912,13 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "tenants": list(TENANTS.values()),
-                    "categories": [
-                        {"name": k, "desc": v["desc"]} for k, v in CATEGORY_PRICING_PROFILES.items()
-                    ],
-                    "conditions": [
-                        "全新未拆",
-                        "99新（几乎无痕）",
-                        "95新（轻微使用）",
-                        "9成新（正常痕迹）",
-                        "8成新（明显磨损）",
-                        "战损成色（功能正常）",
-                    ],
+                    "categories": [{"name": k, "desc": v["desc"]} for k, v in CATEGORY_PRICING_PROFILES.items()],
+                    "conditions": VALID_CONDITIONS,
                     "usage_durations": list(USAGE_YEARS_MAP.keys()),
                     "pricing_tags": list(TAG_ADJUSTMENTS.keys()),
                     "api_configured": bool(DEFAULT_API_KEY),
                     "model_name": DEFAULT_MODEL,
+                    "vision_enabled": True,
                 }
             )
         elif path == "/api/tenants":
@@ -968,14 +966,13 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
         body = self._read_body()
         api_key = str(body.get("api_key", "")).strip()
 
-        # 1. 新增高校租户
+        # 1. 多租户学校管理 API
         if path == "/api/tenants":
             name = str(body.get("name", "")).strip()
             if not name:
                 self._send_json({"error": "学校名称不能为空"}, status=400)
                 return
-            tid = str(body.get("id", "")).strip() or f"school_{uuid.uuid4().hex[:6]}"
-            tid = re.sub(r"[^a-zA-Z0-9_-]", "", tid) or f"school_{uuid.uuid4().hex[:6]}"
+            tid = re.sub(r"[^a-zA-Z0-9_-]", "", str(body.get("id", "")).strip()) or f"school_{uuid.uuid4().hex[:6]}"
             if tid in TENANTS:
                 tid = f"{tid}_{uuid.uuid4().hex[:4]}"
             domain = str(body.get("domain", "")).strip() or f"@{tid}.edu.cn"
@@ -987,7 +984,7 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
                 f"你是{name}的校友二手小助手，风格真诚接地气，熟悉校内交接点（{spots}），突出成色与性价比。"
             )
             custom_rules = body.get("rules") if isinstance(body.get("rules"), list) else []
-            rules: list[dict[str, str]] = []
+            rules = []
             for idx, r in enumerate(custom_rules, start=1):
                 if isinstance(r, dict) and str(r.get("text", "")).strip():
                     rules.append(
@@ -1013,7 +1010,7 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
             new_tenant = {
                 "id": tid,
                 "name": name,
-                "short_tag": f"自定义高校",
+                "short_tag": "自定义高校",
                 "domain": domain,
                 "campus_spots": spots,
                 "style_prompt": style_prompt,
@@ -1026,7 +1023,6 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
             self._send_json({"tenant": new_tenant, "tenants": list(TENANTS.values())}, status=201)
             return
 
-        # 2. 更新指定高校信息或增删校规条款
         if path.startswith("/api/tenants/") and path.endswith("/rules"):
             tid = path.split("/")[3]
             if tid not in TENANTS:
@@ -1037,11 +1033,7 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
             if not source or not text:
                 self._send_json({"error": "条款出处与内容均不能为空"}, status=400)
                 return
-            rule = {
-                "id": f"{tid.upper()}-{uuid.uuid4().hex[:4].upper()}",
-                "source": source,
-                "text": text,
-            }
+            rule = {"id": f"{tid.upper()}-{uuid.uuid4().hex[:4].upper()}", "source": source, "text": text}
             TENANTS[tid].setdefault("rules", []).append(rule)
             save_store()
             self._send_json({"rule": rule, "tenant": TENANTS[tid]}, status=201)
@@ -1092,7 +1084,7 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
             self._send_json({"tenant": TENANTS[tid]})
             return
 
-        # 3. 上架商品到本校集市
+        # 2. 校园集市商品管理
         if path == "/api/listings":
             tid = str(body.get("tenant_id", "tech_u"))
             if tid not in TENANTS:
@@ -1113,7 +1105,7 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
                 "audit_status": str(body.get("audit_status", "通过（合规）")),
                 "seller": str(body.get("seller", "")).strip() or f"{TENANTS[tid]['name']}实名校友",
                 "created_at": time.strftime("今天 %H:%M"),
-                "image_data": str(body.get("image_data", ""))[:2_000_000],
+                "image_data": str(body.get("image_data", ""))[:1_500_000],
                 "status": "在售",
             }
             LISTINGS.insert(0, item)
@@ -1128,118 +1120,294 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
             self._send_json({"deleted": lid})
             return
 
-        # 4. 智能发布 + 精细化混合估价 + 风控审核
-        if path == "/api/publish":
+        # 3. 拍照/传图 AI 识物 + 一键估价 (/api/vision_analyze)
+        if path == "/api/vision_analyze":
             tenant_id = str(body.get("tenant_id", "tech_u"))
             tenant = TENANTS.get(tenant_id) or next(iter(TENANTS.values()))
-            item_name = str(body.get("item_name", "")).strip() or "校园闲置物品"
-            category = str(body.get("category", "生活日用/收纳杂物"))
-            condition = str(body.get("condition", "95新（轻微使用）"))
-            usage_duration = str(body.get("usage_duration", "6-12个月"))
-            orig_price_raw = body.get("original_price")
-            orig_price = float(orig_price_raw) if orig_price_raw not in (None, "", 0, "0") else None
-            tags = body.get("tags") if isinstance(body.get("tags"), list) else []
-            notes = str(body.get("notes", ""))
+            image_data = str(body.get("image_data", "")).strip()
+            user_hint = str(body.get("hint", "")).strip()
 
-            base_pricing = compute_smart_price(
-                tenant_id=tenant["id"],
-                category=category,
-                condition=condition,
-                original_price=orig_price,
-                item_name=item_name,
-                usage_duration=usage_duration,
-                tags=tags,
-                notes=notes,
-            )
-            audit = run_risk_audit(f"{item_name} {notes}", tenant["id"])
+            if not image_data.startswith("data:image/"):
+                self._send_json({"error": "请上传有效的商品图片"}, status=400)
+                return
 
             system_prompt = (
-                "你是精通中国高校二手市场行情的资深估价师与校园文案专家。"
-                f"当前服务的高校是「{tenant['name']}」，风格要求：{tenant['style_prompt']}。\n"
-                "重要估价原则：\n"
-                "1. 不同品类和品牌的二手保值率差异极大（例如 Apple 电脑/手机/Switch卡带/富士相机保值率常达 60%-80%；"
-                "普通小家电/教材/日用品折旧较快常在 30%-50%；已拆封美妆服饰折旧极大）。\n"
-                "2. 必须严格结合商品具体品牌型号、发售价/原价、使用时长、成色、在保/配件/瑕疵综合评估，绝不能套用笼统均价。\n"
-                "3. 若用户未提供原价，请先根据你对该型号真实市场新品价的认知给出 estimated_msrp，再做合理折旧。\n"
-                "4. 你必须只输出严格合法的 JSON 对象，不要包含任何额外解释文字。"
+                "你是一位极其精通 2026 年中国二手市场（闲鱼、转转、拍拍、爱回收、高校二手墙）真实成交价的视觉鉴定与估价专家。"
+                f"当前服务高校：{tenant['name']}（宿舍限电 {tenant.get('dorm_power_limit_w', 300)}W），文案人设：{tenant['style_prompt']}。\n"
+                "请你仔细观察用户上传的商品实拍图，精准识别具体品牌、型号、外观新旧程度、可见瑕疵/配件/功率标识，并按【2026 年中国闲鱼真实成交行情】给出客观、不虚高的二手估价！\n"
+                "关键估价纪律（非常重要）：\n"
+                "1. 绝不要用历史发售价简单乘以 70%~80%！请先评估该型号【当前全新电商百亿补贴/渠道到手价】，再按当前闲鱼真实成交价区间定价。\n"
+                "2. 老款数码产品（如前几代 MacBook/iPhone/耳机/相机）必须充分计入换代贬值；普通小家电/教材/日用品二手价通常在全新价的 25%~45%；热门 Switch 卡带/新款 Apple/紧俏相机则保值较高。\n"
+                "3. 必须严格输出合法 JSON，不要输出任何额外解释文本。"
             )
             user_prompt = (
-                f"请评估以下校园二手商品并生成校园风格发布文案：\n"
-                f"- 商品名称/型号：{item_name}\n"
-                f"- 细分品类：{base_pricing['category_normalized']}\n"
-                f"- 成色：{condition}\n"
-                f"- 使用时长：{usage_duration}\n"
-                f"- 购入原价：{f'¥{orig_price}' if orig_price else '未填写（请按真实市场新品价估算）'}\n"
-                f"- 附加状态标签：{', '.join(tags) if tags else '无'}\n"
-                f"- 卖家备注：{notes or '无'}\n"
-                f"- 校内常见交接点：{tenant.get('campus_spots', '校内当面交易')}\n"
-                f"- 物理模型初步参考价：¥{base_pricing['recommend_price']}（仅供参考，请按该商品真实二手行情独立精准校准）\n\n"
-                "请严格返回如下 JSON 结构：\n"
+                f"请鉴定这张商品实拍图并完成估价（用户补充线索：{user_hint or '无，请完全凭图片识别'}）。\n"
+                f"可选分类仅限：{', '.join(VALID_CATEGORIES)}\n"
+                f"可选成色仅限：{', '.join(VALID_CONDITIONS)}\n"
+                f"校内常见交接点：{tenant.get('campus_spots', '校内当面交易')}\n\n"
+                "严格返回如下 JSON：\n"
                 "{\n"
-                '  "estimated_msrp": 数字(新品参考价元),\n'
-                '  "fast_price": 数字(极速出低价元),\n'
-                '  "recommend_price": 数字(最合理推荐价元),\n'
-                '  "patient_price": 数字(佛系高价元),\n'
-                '  "rationale": "一句简明专业的估价依据（点明该型号市场保值率与折旧原因）",\n'
-                '  "bargain_tip": "一句实用挂价/砍价策略建议",\n'
+                '  "item_name": "识别出的具体品牌+型号/商品全称",\n'
+                '  "category": "从上面可选分类中精准选一个",\n'
+                '  "condition": "从上面可选成色中根据图片目测选一个",\n'
+                '  "usage_duration": "推测使用时长，从 未拆封 / 1个月内, 1-6个月, 6-12个月, 1-2年, 2年以上 中选一个",\n'
+                '  "visual_observations": "简明描述你在图中看到的细节：外观成色、型号特征、配件、是否有划痕/包装/功率标注等",\n'
+                '  "detected_power_w": 0,\n'
+                '  "current_new_price": 数字(当前全新渠道到手价元),\n'
+                '  "fast_price": 数字(闲鱼/校内极速秒出价元),\n'
+                '  "recommend_price": 数字(最合理的真实成交推荐价元),\n'
+                '  "patient_price": 数字(佛系挂价元),\n'
+                '  "market_range": "例如 ¥320 - ¥380（2026 闲鱼实测成交区间）",\n'
+                '  "rationale": "一句大白话点明为什么值这个价（对比当前全新价与闲鱼均价）",\n'
+                '  "bargain_tip": "一句实用挂价/验货建议",\n'
                 '  "market_factors": [\n'
-                '    {"label": "维度名如品牌型号行情", "impact": "+10% 或 基准价¥xxxx", "detail": "简短说明"}\n'
+                '    {"label": "当前全新渠道价", "impact": "¥xxxx", "detail": "说明当前电商/补贴全新行情"},\n'
+                '    {"label": "图测外观与成色", "impact": "目测xx新", "detail": "结合照片细节说明"},\n'
+                '    {"label": "闲鱼真实成交定位", "impact": "¥xxx-¥xxx", "detail": "说明同类二手供需与保值情况"}\n'
                 '  ],\n'
-                '  "copy": "70-110字自然真诚、带有本校校园风格的二手发布文案"\n'
+                '  "copy": "70-100字真诚自然的本校二手发布文案"\n'
                 "}"
             )
 
-            llm = call_deepseek(system_prompt, user_prompt, api_key=api_key, max_tokens=750, temperature=0.45)
-            pricing = base_pricing
-            copy_text = ""
+            llm = call_deepseek(
+                system_prompt,
+                user_prompt,
+                api_key=api_key,
+                model=VISION_MODEL,
+                max_tokens=1800,
+                temperature=0.35,
+                image_data=image_data,
+                reasoning_effort="low",
+            )
 
-            if llm["mode"] == "live_api":
-                parsed_json = _extract_json_block(llm["content"])
-                if parsed_json:
-                    pricing = calibrate_price_with_llm(base_pricing, parsed_json, orig_price)
-                    copy_text = str(parsed_json.get("copy", "")).strip() or build_mock_copy(
-                        tenant["id"], item_name, category, condition, pricing
-                    )
-                else:
-                    copy_text = llm["content"]
-            elif llm["mode"] == "error":
-                copy_text = llm["content"]
-            else:
-                copy_text = build_mock_copy(tenant["id"], item_name, category, condition, pricing)
+            if llm["mode"] != "live_api":
+                self._send_json(
+                    {
+                        "error": llm["content"] or "当前处于离线演示模式，无法调用视觉大模型识别图片，请配置 DeepSeek API Key。",
+                        "llm": llm,
+                    },
+                    status=400 if llm["mode"] == "demo_mock" else 502,
+                )
+                return
+
+            parsed_json = _extract_json_block(llm["content"])
+            if not parsed_json:
+                self._send_json({"error": "AI 识图结果解析失败，请换一张清晰图片重试", "raw": llm["content"]}, status=502)
+                return
+
+            det_name = str(parsed_json.get("item_name") or "未识别商品").strip()
+            det_cat = str(parsed_json.get("category") or "生活日用/收纳杂物").strip()
+            if det_cat not in VALID_CATEGORIES:
+                det_cat = "生活日用/收纳杂物"
+            det_cond = str(parsed_json.get("condition") or "9成新（正常痕迹）").strip()
+            if det_cond not in VALID_CONDITIONS:
+                det_cond = "9成新（正常痕迹）"
+            det_dur = str(parsed_json.get("usage_duration") or "6-12个月").strip()
+            if det_dur not in USAGE_YEARS_MAP:
+                det_dur = "6-12个月"
+            visual_obs = str(parsed_json.get("visual_observations") or "").strip()
+            det_power = parsed_json.get("detected_power_w") or 0
+
+            fallback = compute_smart_price(
+                tenant_id=tenant["id"],
+                category=det_cat,
+                condition=det_cond,
+                original_price=parsed_json.get("current_new_price"),
+                item_name=det_name,
+                usage_duration=det_dur,
+                notes=visual_obs,
+            )
+            pricing = finalize_ai_pricing(fallback, parsed_json, None, used_vision=True)
+
+            audit_text = f"{det_name} {visual_obs} {user_hint}"
+            if isinstance(det_power, (int, float)) and det_power > 0:
+                audit_text += f" {int(det_power)}W"
+            audit = run_risk_audit(audit_text, tenant["id"])
+            copy_text = str(parsed_json.get("copy") or "").strip() or build_mock_copy(
+                tenant["id"], det_name, det_cat, det_cond, pricing
+            )
 
             METRICS_LOG.append(
                 {
                     "time": time.strftime("%H:%M:%S"),
                     "tenant_name": tenant["name"],
-                    "module": "智能估价+文案+风控",
-                    "mode_label": llm["mode"],
+                    "module": "拍照AI识图+行情估价",
+                    "mode_label": f"{llm['mode']} / Vision",
                     "latency_ms": llm["latency_ms"],
                     "prompt_tokens": llm["prompt_tokens"],
                     "completion_tokens": llm["completion_tokens"],
                     "cost_cny": llm["cost_cny"],
                 }
             )
-            self._send_json({"copy": copy_text, "pricing": pricing, "audit": audit, "llm": llm})
+            self._send_json(
+                {
+                    "detected": {
+                        "item_name": det_name,
+                        "category": det_cat,
+                        "condition": det_cond,
+                        "usage_duration": det_dur,
+                        "visual_observations": visual_obs,
+                        "current_new_price": pricing["current_new_price"],
+                    },
+                    "pricing": pricing,
+                    "audit": audit,
+                    "copy": copy_text,
+                    "llm": llm,
+                }
+            )
             return
 
-        # 5. 校友级 RAG 导购（单模式）
+        # 4. 智能发布 + 图文联合精准行情估价 + 风控审核 (/api/publish)
+        if path == "/api/publish":
+            tenant_id = str(body.get("tenant_id", "tech_u"))
+            tenant = TENANTS.get(tenant_id) or next(iter(TENANTS.values()))
+            item_name = str(body.get("item_name", "")).strip()
+            category = str(body.get("category", "生活日用/收纳杂物"))
+            condition = str(body.get("condition", "95新（轻微使用）"))
+            usage_duration = str(body.get("usage_duration", "6-12个月"))
+            orig_price_raw = body.get("original_price")
+            orig_price = float(orig_price_raw) if orig_price_raw not in (None, "", 0, "0") else None
+            tags = body.get("tags") if isinstance(body.get("tags"), list) else []
+            notes = str(body.get("notes", "")).strip()
+            image_data = str(body.get("image_data", "")).strip()
+            has_image = image_data.startswith("data:image/")
+
+            if not item_name and not has_image:
+                self._send_json({"error": "请填写商品名称或上传一张商品实拍图"}, status=400)
+                return
+
+            fallback_pricing = compute_smart_price(
+                tenant_id=tenant["id"],
+                category=category,
+                condition=condition,
+                original_price=orig_price,
+                item_name=item_name or "图片商品",
+                usage_duration=usage_duration,
+                tags=tags,
+                notes=notes,
+            )
+
+            # 不向 LLM 注入任何“初步参考价”锚点，让模型完全凭 2026 真实闲鱼/渠道二手行情独立客观估价！
+            system_prompt = (
+                "你是极其精通 2026 年中国二手市场（闲鱼、转转、拍拍、爱回收、高校二手墙）真实成交价的资深估价师与校园文案专家。"
+                f"当前服务高校：「{tenant['name']}」，文案人设：{tenant['style_prompt']}。\n"
+                "极其重要的估价原则（必须严格遵守）：\n"
+                "1. 严禁机械地用用户当年的购入原价乘以 70%~80%！很多老款数码产品（如 2022 年的 MacBook Air M2、iPhone 13/14、旧款显卡/耳机）"
+                "在 2026 年已经经历了多代新品降价，必须先锚定该型号【当前 2026 年全新渠道到手价/百亿补贴价】与【当前闲鱼真实成交价】再做加减。\n"
+                "2. 不同商品二手保值差异巨大：热门 Switch 实体卡带/新款旗舰数码/热门相机镜头保值较高；老款电子产品、普通小家电、教材、日用品、已拆封美妆服饰折旧极大。\n"
+                "3. 闲鱼上标价常虚高 10%~15%，你给出的 recommend_price 必须是【能真正卖出去的真实成交价】，fast_price 为【当天可被秒拍的急出价】，patient_price 为【不急着出可慢慢等的挂价】。\n"
+                "4. 若用户同时上传了实拍图，请务必结合图片里的型号细节、成色新旧与肉眼可见瑕疵修正估价，并在 visual_observations 中说明。\n"
+                "5. 严格只输出一个合法 JSON 对象，不要包含任何多余文字。"
+            )
+            user_prompt = (
+                f"请按 2026 年中国二手市场真实成交行情评估以下商品并生成本校发布文案：\n"
+                f"- 商品名称/型号：{item_name or '（请根据附图直接识别品牌与型号）'}\n"
+                f"- 品类：{fallback_pricing['category_normalized']}\n"
+                f"- 成色：{condition}\n"
+                f"- 已使用时长：{usage_duration}\n"
+                f"- 用户购入原价：{f'¥{orig_price}（仅作历史购入参考，请以当前渠道价和闲鱼真实成交行情为准）' if orig_price else '未填写（请按该型号真实行情估算）'}\n"
+                f"- 状态标签：{', '.join(tags) if tags else '无'}\n"
+                f"- 补充说明：{notes or '无'}\n"
+                f"- 是否附带实拍图：{'是，请仔细观察图片成色与型号细节' if has_image else '否'}\n"
+                f"- 校内常用交接点：{tenant.get('campus_spots', '校内当面交易')}\n\n"
+                "请严格返回如下 JSON：\n"
+                "{\n"
+                '  "item_name": "确认或识别后的商品名称",\n'
+                '  "visual_observations": "若有附图，简述图片观察到的成色/配件/细节；无附图返回空字符串",\n'
+                '  "current_new_price": 数字(当前2026年全新渠道参考价元),\n'
+                '  "fast_price": 数字(极速秒出价元),\n'
+                '  "recommend_price": 数字(真实合理成交推荐价元),\n'
+                '  "patient_price": 数字(佛系挂价元),\n'
+                '  "market_range": "例如 ¥4200 - ¥4900（2026 闲鱼真实成交区间）",\n'
+                '  "rationale": "一句犀利客观的估价依据：明确点出当前全新价/换代情况以及闲鱼常见成交价",\n'
+                '  "bargain_tip": "一句实用挂价与谈价技巧",\n'
+                '  "market_factors": [\n'
+                '    {"label": "2026渠道全新价/迭代折价", "impact": "参考¥xxxx", "detail": "说明当前全新价或换代影响"},\n'
+                '    {"label": "闲鱼/校园真实成交水位", "impact": "¥xxx-¥xxx", "detail": "说明真实流通行情"},\n'
+                '    {"label": "成色与时长/配件影响", "impact": "+/-xx%", "detail": "结合成色、电池/发票/瑕疵说明"}\n'
+                '  ],\n'
+                '  "copy": "70-100字真诚自然、带有本校风格的二手发布文案"\n'
+                "}"
+            )
+
+            llm = call_deepseek(
+                system_prompt,
+                user_prompt,
+                api_key=api_key,
+                model=VISION_MODEL if has_image else DEFAULT_MODEL,
+                max_tokens=1800,
+                temperature=0.35,
+                image_data=image_data if has_image else "",
+                reasoning_effort="low",
+            )
+
+            pricing = fallback_pricing
+            copy_text = ""
+            visual_obs = ""
+            final_name = item_name
+
+            if llm["mode"] == "live_api":
+                parsed_json = _extract_json_block(llm["content"])
+                if parsed_json:
+                    pricing = finalize_ai_pricing(fallback_pricing, parsed_json, orig_price, used_vision=has_image)
+                    visual_obs = str(parsed_json.get("visual_observations") or "").strip()
+                    if not final_name and parsed_json.get("item_name"):
+                        final_name = str(parsed_json["item_name"]).strip()
+                    copy_text = str(parsed_json.get("copy") or "").strip() or build_mock_copy(
+                        tenant["id"], final_name or "闲置物品", category, condition, pricing
+                    )
+                else:
+                    copy_text = llm["content"]
+            elif llm["mode"] == "error":
+                copy_text = llm["content"]
+            else:
+                copy_text = build_mock_copy(tenant["id"], final_name or "闲置物品", category, condition, pricing)
+
+            audit = run_risk_audit(f"{final_name} {notes} {visual_obs}", tenant["id"])
+
+            METRICS_LOG.append(
+                {
+                    "time": time.strftime("%H:%M:%S"),
+                    "tenant_name": tenant["name"],
+                    "module": "图文联合估价+风控" if has_image else "精准行情估价+风控",
+                    "mode_label": f"{llm['mode']}{' / Vision' if has_image else ''}",
+                    "latency_ms": llm["latency_ms"],
+                    "prompt_tokens": llm["prompt_tokens"],
+                    "completion_tokens": llm["completion_tokens"],
+                    "cost_cny": llm["cost_cny"],
+                }
+            )
+            self._send_json(
+                {
+                    "item_name": final_name,
+                    "visual_observations": visual_obs,
+                    "copy": copy_text,
+                    "pricing": pricing,
+                    "audit": audit,
+                    "llm": llm,
+                }
+            )
+            return
+
+        # 5. 校友级 RAG 导购（单模式 & 双栏对比）
         if path == "/api/guide":
             tenant_id = str(body.get("tenant_id", "tech_u"))
             tenant = TENANTS.get(tenant_id) or next(iter(TENANTS.values()))
             question = str(body.get("question", "")).strip()
             use_rag = bool(body.get("use_rag", True))
-            res = _run_rag_query(tenant, question, use_rag, api_key)
-            self._send_json(res)
+            self._send_json(_run_rag_query(tenant, question, use_rag, api_key))
             return
 
-        # 6. 校友级 RAG 导购（无 RAG vs 有 RAG 同屏双栏对比）
         if path == "/api/guide_compare":
             tenant_id = str(body.get("tenant_id", "tech_u"))
             tenant = TENANTS.get(tenant_id) or next(iter(TENANTS.values()))
             question = str(body.get("question", "")).strip()
-            no_rag_res = _run_rag_query(tenant, question, False, api_key)
-            rag_res = _run_rag_query(tenant, question, True, api_key)
-            self._send_json({"no_rag": no_rag_res, "with_rag": rag_res})
+            self._send_json(
+                {
+                    "no_rag": _run_rag_query(tenant, question, False, api_key),
+                    "with_rag": _run_rag_query(tenant, question, True, api_key),
+                }
+            )
             return
 
         self._send_json({"error": "Not Found"}, status=404)
@@ -1250,9 +1418,8 @@ class CampusCycleHandler(BaseHTTPRequestHandler):
 
 def main() -> None:
     server = ThreadingHTTPServer((HOST, PORT), CampusCycleHandler)
-    print(f"CampusCycle AI MVP 已启动：http://{HOST}:{PORT}")
-    print(f"当前已加载高校租户：{len(TENANTS)} 所 | 集市在售商品：{len(LISTINGS)} 件")
-    print(f"当前 API 配置：model={DEFAULT_MODEL}, key={'已配置' if DEFAULT_API_KEY else '未配置（离线演示模式）'}")
+    print(f"CampusCycle AI 3.0 已启动：http://{HOST}:{PORT}")
+    print(f"高校租户：{len(TENANTS)} 所 | 集市商品：{len(LISTINGS)} 件 | 模型：{DEFAULT_MODEL}（支持图片视觉识物）")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
